@@ -3,10 +3,12 @@ import logging
 import os
 from datetime import datetime
 from updater import check_for_updates
+from appdirs import user_data_dir
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR)
-LOGS_DIR = os.path.join(ROOT_DIR, "logs")
+APP_NAME = "Downloader_FMS"
+
+BASE_DIR = user_data_dir(APP_NAME)
+LOGS_DIR = os.path.join(BASE_DIR, "logs")
 
 os.makedirs(LOGS_DIR, exist_ok=True)
 

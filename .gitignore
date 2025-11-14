@@ -13,4 +13,4 @@ thumbs.db
 *.log
 *.ico
 *.webp
-main.spec
+*.spec

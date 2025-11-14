@@ -3,7 +3,9 @@ import yt_dlp as yt
 from directory import crear_carpeta_fiesta as mkdir_Fiesta
 from video import descargaVideo
 from audio import descargaAudio
-import threading
+import threading, logging
+
+logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 
 TIPO_VIDEO = "video"
 TIPO_AUDIO = "audio"
@@ -14,6 +16,7 @@ def descargarArchivo(tipo,url, progress_bar=None, update_message =None):
         if not url or not url.strip():
             if update_message:
                 update_message("Error: La URL ingresada está vacía")
+                logging.error("Error: La URL ingresada está vacía")
             return
 
         url_limpia = url.strip()
@@ -33,6 +36,7 @@ def descargarArchivo(tipo,url, progress_bar=None, update_message =None):
             else:
                 if update_message:
                     update_message("Tipo de archivo no reconocido")
+                    logging.error("Tipo de archivo no reconocido")
                 return
 
             # Verificar si el archivo ya existe
@@ -43,6 +47,7 @@ def descargarArchivo(tipo,url, progress_bar=None, update_message =None):
                     progress_bar.update_idletasks()
                 if update_message:
                     update_message(f"El archivo ya existe: {os.path.basename(final_file)}")
+                    logging.error(f"El archivo ya existe: {os.path.basename(final_file)}")
                 return
 
             # Luego crear el hook y descargar
@@ -57,10 +62,12 @@ def descargarArchivo(tipo,url, progress_bar=None, update_message =None):
                 progress_bar.set(1.0)
             if update_message:
                 update_message(f"Descarga completa: {os.path.basename(final_file)}")
+                logging.info(f"Descarga completa: {os.path.basename(final_file)}")
 
         except Exception as e:
             if update_message:
                 update_message(f"Error al descargar el archivo: {e}")
+                logging.error(f"Error al descargar el archivo: {e}")
 
     
     hilo = threading.Thread(target=tarea)

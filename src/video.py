@@ -5,12 +5,26 @@ logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 
 def get_binary_path(binary_name):
     if getattr(sys, 'frozen', False):
-        bundle_dir = sys._MEIPASS
+        install_dir = os.path.dirname(sys.executable)
+
+        # 1. Caso ideal: ffmpeg fuera de _internal
+        ruta = os.path.join(install_dir, 'ffmpeg', 'bin', binary_name)
+        if os.path.exists(ruta):
+            return ruta
+
+        # 2. Caso real: PyInstaller lo mete dentro de _internal
+        ruta_internal = os.path.join(install_dir, '_internal', 'ffmpeg', 'bin', binary_name)
+        if os.path.exists(ruta_internal):
+            return ruta_internal
+
+        logging.error(f"No se encontró el binario {binary_name}")
+        return ruta_internal
+
     else:
         # Carpeta raíz del proyecto (una carpeta arriba de src)
         bundle_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(bundle_dir, 'assets', 'ffmpeg', 'bin', binary_name)
 
-    ruta = os.path.join(bundle_dir, 'assets', 'ffmpeg', 'bin', binary_name)
     
     if not os.path.exists(ruta):
         logging.error(f"No se encontró el binario {binary_name} en la ruta {ruta}")
