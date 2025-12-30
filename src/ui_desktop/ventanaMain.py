@@ -1,7 +1,7 @@
 import customtkinter as ctk
 import tkinter as tk
-from controlador import descargarArchivo
-from directory import abrirDir
+from core.application.use_cases import descargarArchivo
+from core.infrastructure.directory_manager import abrirDir
 import tkinter.messagebox as messagebox
 import os
 from version import VERSION

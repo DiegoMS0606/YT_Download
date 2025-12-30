@@ -1,8 +1,8 @@
 import os,re
 import yt_dlp as yt
-from directory import crear_carpeta_fiesta as mkdir_Fiesta
-from video import descargaVideo
-from audio import descargaAudio
+from core.infrastructure.directory_manager import crear_carpeta_fiesta as mkdir_Fiesta
+from core.infrastructure.video_downloader import descargaVideo
+from core.infrastructure.audio_downloader import descargaAudio
 import threading, logging
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')

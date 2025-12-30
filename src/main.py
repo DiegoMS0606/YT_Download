@@ -1,4 +1,4 @@
-from ventanaMain import VentanaDownloader
+from ui_desktop.ventanaMain import VentanaDownloader
 import logging
 import os
 from datetime import datetime
