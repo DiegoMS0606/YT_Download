@@ -1,6 +1,7 @@
 param(
     [string]$IsccPath,
-    [string]$DenoPath
+    [string]$DenoPath,
+    [switch]$Public
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,14 +27,16 @@ try {
         throw 'Version de src/version.py no valida.'
     }
 
-    if (-not $DenoPath) {
-        $DenoPath = $env:DOWNLOADER_FMS_DENO
+    if (-not $Public) {
+        if (-not $DenoPath) {
+            $DenoPath = $env:DOWNLOADER_FMS_DENO
+        }
+        if (-not $DenoPath) {
+            $DenoPath = (Get-Command deno.exe -CommandType Application -ErrorAction Stop).Source
+        }
+        $DenoPath = (Resolve-Path -LiteralPath $DenoPath).Path
+        Invoke-Checked -Program $DenoPath -Arguments @('--version')
     }
-    if (-not $DenoPath) {
-        $DenoPath = (Get-Command deno.exe -CommandType Application -ErrorAction Stop).Source
-    }
-    $DenoPath = (Resolve-Path -LiteralPath $DenoPath).Path
-    Invoke-Checked -Program $DenoPath -Arguments @('--version')
 
     if (-not $IsccPath) {
         $isccCommand = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue
@@ -62,7 +65,8 @@ try {
     Write-Host "Probando version $version..."
     Invoke-Checked -Program $python -Arguments @('-m', 'pytest', '-q')
 
-    $release = "release-$version-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    $edition = if ($Public) { 'public' } else { 'release' }
+    $release = "$edition-$version-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     $distPath = Join-Path $PSScriptRoot "dist\$release"
     $workPath = Join-Path $PSScriptRoot "build\$release"
     if ((Test-Path -LiteralPath $distPath) -or (Test-Path -LiteralPath $workPath)) {
@@ -76,8 +80,10 @@ try {
     $freeze | Set-Content -LiteralPath (Join-Path $distPath 'requirements-build.txt') -Encoding UTF8
 
     $oldDeno = $env:DOWNLOADER_FMS_DENO
+    $oldPublic = $env:DOWNLOADER_FMS_PUBLIC
     try {
         $env:DOWNLOADER_FMS_DENO = $DenoPath
+        $env:DOWNLOADER_FMS_PUBLIC = if ($Public) { '1' } else { '0' }
         Invoke-Checked -Program $python -Arguments @(
             '-m', 'PyInstaller', '--clean', '--noconfirm',
             '--distpath', $distPath, '--workpath', $workPath,
@@ -85,22 +91,33 @@ try {
         )
     } finally {
         $env:DOWNLOADER_FMS_DENO = $oldDeno
+        $env:DOWNLOADER_FMS_PUBLIC = $oldPublic
     }
 
     $bundle = Join-Path $distPath 'Downloader_FMS'
     $internal = Join-Path $bundle '_internal'
     $ffmpegBin = Join-Path $internal 'core\assets\ffmpeg\bin'
     $frozenDeno = Join-Path $internal 'core\assets\deno\deno.exe'
-    foreach ($file in @(
-        (Join-Path $bundle 'Downloader_FMS.exe'),
-        (Join-Path $ffmpegBin 'ffmpeg.exe'),
-        (Join-Path $ffmpegBin 'ffprobe.exe'),
-        (Join-Path $internal 'core\assets\ffmpeg\LICENSE.txt'),
-        $frozenDeno
-    )) {
+    $required = @((Join-Path $bundle 'Downloader_FMS.exe'))
+    if (-not $Public) {
+        $required += @(
+            (Join-Path $ffmpegBin 'ffmpeg.exe'),
+            (Join-Path $ffmpegBin 'ffprobe.exe'),
+            (Join-Path $internal 'core\assets\ffmpeg\LICENSE.txt'),
+            $frozenDeno
+        )
+    }
+    foreach ($file in $required) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
             throw "Falta un archivo del paquete: $file"
         }
+    }
+    if ($Public) {
+        # No permitir una distribucion accidental de los ejecutables antiguos.
+        $forbidden = Get-ChildItem -LiteralPath $bundle -Recurse -File | Where-Object {
+            $_.Name -match '^(ffmpeg|ffprobe|deno|avcodec-.*|avformat-.*|avutil-.*|avdevice-.*|avfilter-.*|swresample-.*|swscale-.*)\.(exe|dll)$'
+        }
+        if ($forbidden) { throw "Binarios externos incluidos en el build publico: $forbidden" }
     }
     $ejs = Join-Path $internal 'yt_dlp_ejs'
     if (-not (Test-Path -LiteralPath $ejs -PathType Container)) {
@@ -110,15 +127,32 @@ try {
         throw 'No se encontraron los scripts JavaScript de EJS.'
     }
 
-    Write-Host 'Comprobando ejecutables incluidos en el paquete...'
-    Invoke-Checked -Program (Join-Path $ffmpegBin 'ffmpeg.exe') -Arguments @('-version')
-    Invoke-Checked -Program (Join-Path $ffmpegBin 'ffprobe.exe') -Arguments @('-version')
-    Invoke-Checked -Program $frozenDeno -Arguments @('--version')
+    $defines = @("/DMyAppVersion=$version", "/DMyBuildDir=$bundle")
+    if ($Public) {
+        Write-Host 'Verificando archivos de proveedores para el instalador en linea...'
+        $metadataPath = Join-Path $workPath 'public-dependencies.json'
+        Invoke-Checked -Program $python -Arguments @(
+            'scripts/public_dependencies.py', $metadataPath
+        )
+        $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+        $defines += @(
+            '/DMyPublicBuild=1',
+            "/DMyFFmpegHash=$($metadata.ffmpeg.sha256)",
+            "/DMyFFmpegSize=$($metadata.ffmpeg.uncompressed_size)",
+            "/DMyDenoHash=$($metadata.deno.sha256)",
+            "/DMyDenoSize=$($metadata.deno.uncompressed_size)"
+        )
+        Copy-Item -LiteralPath $metadataPath -Destination $distPath
+    } else {
+        Write-Host 'Comprobando ejecutables incluidos en el paquete...'
+        Invoke-Checked -Program (Join-Path $ffmpegBin 'ffmpeg.exe') -Arguments @('-version')
+        Invoke-Checked -Program (Join-Path $ffmpegBin 'ffprobe.exe') -Arguments @('-version')
+        Invoke-Checked -Program $frozenDeno -Arguments @('--version')
+    }
 
     Write-Host 'Generando instalador...'
-    Invoke-Checked -Program $IsccPath -Arguments @(
-        "/DMyAppVersion=$version", "/DMyBuildDir=$bundle",
-        "/O$distPath", (Join-Path $PSScriptRoot 'installer.iss')
+    Invoke-Checked -Program $IsccPath -Arguments (
+        $defines + @("/O$distPath", (Join-Path $PSScriptRoot 'installer.iss'))
     )
 
     $installer = Join-Path $distPath 'Downloader_FMS_Installer.exe'
@@ -129,7 +163,11 @@ try {
         Format-List | Out-String |
         Set-Content -LiteralPath (Join-Path $distPath 'SHA256.txt') -Encoding UTF8
     Write-Host "Instalador: $installer" -ForegroundColor Green
-    Write-Host "Ejecutable para pruebas: $(Join-Path $bundle 'Downloader_FMS.exe')"
+    if ($Public) {
+        Write-Host 'Para probar la edicion publica, ejecutar el instalador: requiere Internet.'
+    } else {
+        Write-Host "Ejecutable para pruebas: $(Join-Path $bundle 'Downloader_FMS.exe')"
+    }
     Write-Host 'Pendiente: probar GUI, descarga MP3/MP4 e instalacion antes de publicar.'
 } finally {
     Pop-Location

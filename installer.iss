@@ -25,12 +25,19 @@ ArchitecturesInstallIn64BitMode=x64os
 DisableProgramGroupPage=yes
 SetupIconFile=src\core\assets\icon\icon.ico
 CloseApplications=yes
+#ifdef MyPublicBuild
+ArchiveExtraction=full
+#endif
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Files]
 Source: "{#MyBuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef MyPublicBuild
+Source: "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"; DestDir: "{app}\_internal\core\assets\ffmpeg_public"; DestName: "ffmpeg-9.1-essentials_build.zip"; ExternalSize: {#MyFFmpegSize}; Hash: "{#MyFFmpegHash}"; Flags: external download extractarchive ignoreversion recursesubdirs createallsubdirs
+Source: "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip"; DestDir: "{app}\_internal\core\assets\deno"; DestName: "deno-x86_64-pc-windows-msvc.zip"; ExternalSize: {#MyDenoSize}; Hash: "{#MyDenoHash}"; Flags: external download extractarchive ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{group}\Downloader_FMS"; Filename: "{app}\Downloader_FMS.exe"

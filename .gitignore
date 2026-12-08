@@ -29,3 +29,8 @@ pytest-cache-files-*/
 /src.zip
 /downloader-fms-*.patch
 /src/core/infrastructure/tiktok.zip
+
+# Binarios locales: no redistribuir en el repositorio publico
+/src/core/assets/ffmpeg/
+/src/core/assets/ffmpeg_public/
+/src/core/assets/deno/

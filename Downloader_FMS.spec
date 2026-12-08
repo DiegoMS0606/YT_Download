@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, copy_metadata
@@ -12,29 +13,37 @@ assets = src / "core" / "assets"
 ffmpeg = assets / "ffmpeg"
 icon = assets / "icon" / "icon.ico"
 
-deno_path = (
-    os.environ.get("DOWNLOADER_FMS_DENO")
-    or shutil.which("deno")
-)
-if not deno_path:
-    raise RuntimeError("Deno no encontrado. Instala Deno o indica DOWNLOADER_FMS_DENO.")
-deno = Path(deno_path).resolve()
+public_build = os.environ.get("DOWNLOADER_FMS_PUBLIC") == "1"
+if not icon.is_file():
+    raise FileNotFoundError(icon)
 
-for required in (ffmpeg / "bin" / "ffmpeg.exe",
-                 ffmpeg / "bin" / "ffprobe.exe",
-                 ffmpeg / "LICENSE.txt", icon, deno):
-    if not required.is_file():
-        raise FileNotFoundError(required)
+# La distribución de Windows de CPython incluye avisos de Python y
+# componentes de su runtime (p. ej., OpenSSL y libffi).
+python_license = Path(sys.base_prefix) / "LICENSE.txt"
+if not python_license.is_file():
+    raise FileNotFoundError(f"Falta la licencia del runtime Python: {python_license}")
 
-if deno.name.lower() != "deno.exe":
-    raise RuntimeError("DOWNLOADER_FMS_DENO debe apuntar a deno.exe")
-
-# Conservar DLL, licencias y recursos de las herramientas externas.
 datas = [
-    (str(ffmpeg), "core/assets/ffmpeg"),
     (str(icon), "core/assets/icon"),
-    (str(deno), "core/assets/deno"),
+    (str(python_license), "licenses/python"),
 ]
+if not public_build:
+    deno_path = os.environ.get("DOWNLOADER_FMS_DENO") or shutil.which("deno")
+    if not deno_path:
+        raise RuntimeError("Deno no encontrado. Instala Deno o indica DOWNLOADER_FMS_DENO.")
+    deno = Path(deno_path).resolve()
+    for required in (ffmpeg / "bin" / "ffmpeg.exe",
+                     ffmpeg / "bin" / "ffprobe.exe",
+                     ffmpeg / "LICENSE.txt", deno):
+        if not required.is_file():
+            raise FileNotFoundError(required)
+    if deno.name.lower() != "deno.exe":
+        raise RuntimeError("DOWNLOADER_FMS_DENO debe apuntar a deno.exe")
+    datas.extend([
+        (str(ffmpeg), "core/assets/ffmpeg"),
+        (str(deno), "core/assets/deno"),
+    ])
+
 binaries = []
 hiddenimports = []
 
@@ -47,6 +56,9 @@ for package in ("customtkinter", "yt_dlp", "yt_dlp_ejs"):
 # EJS debe estar disponible incluso sin Python instalado en el equipo destino.
 datas.extend(copy_metadata("yt-dlp"))
 datas.extend(copy_metadata("yt-dlp-ejs"))
+# Conservar metadatos y avisos disponibles de las dependencias Python.
+for package in ("customtkinter", "requests", "appdirs", "packaging"):
+    datas.extend(copy_metadata(package, recursive=True))
 
 a = Analysis(
     [str(src / "main.py")],

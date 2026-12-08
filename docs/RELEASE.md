@@ -6,7 +6,39 @@ Windows x64, Python 3.11 (entorno virtual en `env`), Deno, Inno Setup 6 y las de
 
 Si el entorno actual ya pasó las pruebas, no actualizar paquetes innecesariamente. Para preparar un entorno nuevo, instalar las dependencias declaradas y revisar el registro de versiones del build validado.
 
-## Generar el instalador
+## Edición pública (recomendada para GitHub Releases)
+
+```powershell
+& ".\build_desktop.ps1" -Public -IsccPath "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+```
+
+Usar Inno Setup 6.7 o posterior. La compilación comprueba las dependencias
+y sus archivos ZIP publicados, sin incluir FFmpeg ni Deno en el instalador.
+En el momento de instalar, Inno Setup descarga sus versiones fijadas desde
+los proveedores, verifica SHA-256 y extrae los archivos a rutas privadas
+de la aplicación. Se requiere Internet durante la instalación; no es preciso
+añadir las herramientas al PATH ni instalar Python. Si un proveedor retira
+un archivo, será necesario actualizar las referencias y reconstruir.
+
+- FFmpeg 9.1 Essentials x64 de GyanD.
+- Deno 2.9.8 x64 de denoland.
+
+El registro `public-dependencies.json` conserva URL, tamaño y SHA-256 de
+cada archivo. El instalador queda en `dist/public-<version>-<fecha>-<hora>`.
+No publicar la carpeta de compilación ni el instalador local anterior.
+
+Para dejar de rastrear la antigua carpeta FFmpeg sin borrar los archivos
+locales:
+
+```powershell
+git rm -r --cached -- src/core/assets/ffmpeg
+```
+
+Esto no elimina blobs presentes en el historial de Git ni resuelve
+automáticamente obligaciones de publicaciones anteriores. Revisar esos
+antecedentes por separado antes de distribuir públicamente.
+
+## Generar el instalador local (sin conexión)
 
 Desde la raíz del repositorio, en PowerShell:
 
@@ -25,7 +57,7 @@ El script prueba el código, genera la distribución, verifica sus binarios y re
 - [ ] El instalador en español conserva la identidad Downloader_FMS.
 - [ ] La aplicación instalada obtiene MP3 con portada y MP4 con audio.
 - [ ] Los enlaces no compatibles producen un mensaje claro.
-- [ ] La aplicación funciona en un Windows x64 limpio sin Python, Deno ni FFmpeg instalados previamente.
+- [ ] La edición pública se instala con Internet en un Windows x64 limpio sin Python, Deno ni FFmpeg instalados previamente, y obtiene MP3 con portada y MP4 con audio.
 - [ ] Se identifican los binarios y sus licencias exactas; se incluyen los avisos y se cumplen las obligaciones de redistribución, incluido el código fuente correspondiente cuando proceda.
 - [ ] Revisar `git status --short`: no subir entornos, descargas, logs, archivos temporales ni builds al repositorio.
 - [ ] Versionar la configuración de compilación (.spec, .iss, .ps1), el código fuente, las pruebas y documentación.
