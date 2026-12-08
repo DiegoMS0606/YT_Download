@@ -1,42 +1,61 @@
-import requests, os, sys, subprocess
+"""Consulta de versiones; las actualizaciones se instalan mediante Inno Setup."""
+
 import logging
+import webbrowser
+from tkinter import messagebox
+
+import requests
+from packaging.version import Version
+
 from version import VERSION
 
-logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+logger = logging.getLogger(__name__)
 
-def check_for_updates():
-    url = "https://api.github.com/repos/DiegoMS0606/YT_Download/releases/latest"
-    
+RELEASES_API = "https://api.github.com/repos/DiegoMS0606/YT_Download/releases/latest"
+RELEASES_PAGE = "https://github.com/DiegoMS0606/YT_Download/releases/latest"
+
+
+def check_for_updates() -> str | None:
+    """Devuelve una versión estable superior, sin descargar ni ejecutar archivos."""
     try:
-        response = requests.get(url, timeout=5)
+        response = requests.get(RELEASES_API, timeout=5)
+        response.raise_for_status()
         data = response.json()
-        latest_version = data['tag_name'].replace("v", "")
-        
-        if latest_version != VERSION:
-            asset = data['assets'][0]
-            download_url = asset['browser_download_url']
-            print(f"New version available: {latest_version}. You are using version: {VERSION}.")
-            logging.info(f"New version available: {latest_version}. You are using version: {VERSION}.")
+        if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):
+            return None
 
-            print("Opening the download page...")
-            logging.info("Opening the download page...")
-            new_exe_path = os.path.join(os.path.dirname(sys.executable), "update_new.exe")
-            
-            with requests.get(download_url, stream=True) as r:
-                r.raise_for_status()
-                with open(new_exe_path, 'wb') as f:
-                    for chunk in r.iter_content(chunk_size=8192):
-                        f.write(chunk)
+        latest = Version(data["tag_name"].removeprefix("v"))
+        current = Version(VERSION)
 
-            print("Download completed. Launching the updater...")
-            logging.info("Download completed. Launching the updater...")
-            current_exe = sys.executable
-            
-            subprocess.Popen(["update_helper.bat", current_exe, new_exe_path])
-            sys.exit(0)
-        else:
-            print("You are using the latest version.")
-            logging.info("You are using the latest version.")
-    except Exception as e:
-        print(f'An exception occurred: {e}')
-        logging.error(f'An exception occurred: {e}')
+        if latest.is_prerelease or latest.is_devrelease:
+            return None
+
+        if latest > current:
+            logger.info("Nueva versión disponible: %s (actual: %s)", latest, current)
+            return str(latest)
+
+        logger.info("No hay una versión estable más reciente.")
+    except Exception as error:
+        # GitHub o la red no deben impedir que se inicie la aplicación.
+        logger.warning("No se pudo comprobar la actualización: %s", error)
+
+    return None
+
+
+def offer_update(parent) -> None:
+    """Solicita confirmación antes de abrir la página oficial de versiones."""
+    latest = check_for_updates()
+    if latest is None:
+        return
+
+    if messagebox.askyesno(
+        "Actualización disponible",
+        f"Está disponible la versión {latest}.\n\n"
+        "¿Quieres abrir la página de descargas para obtener el instalador?",
+        parent=parent,
+    ):
+        try:
+            if not webbrowser.open(RELEASES_PAGE):
+                logger.warning("No se pudo abrir la página de actualizaciones.")
+        except Exception as error:
+            logger.warning("No se pudo abrir la página de actualizaciones: %s", error)

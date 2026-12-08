@@ -15,3 +15,17 @@ thumbs.db
 *.webp
 *.spec
 *.iss
+!/Downloader_FMS.spec
+!/installer.iss
+!/src/core/assets/icon/icon.ico
+
+# Archivos locales y generados
+.pytest_cache/
+pytest-cache-files-*/
+/descargas/
+/src/downloads/
+/logs/
+/Logfile.CSV
+/src.zip
+/downloader-fms-*.patch
+/src/core/infrastructure/tiktok.zip

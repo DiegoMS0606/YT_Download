@@ -1,10 +1,27 @@
+# ui_desktop/ventanaMain.py
+
 import customtkinter as ctk
 import tkinter as tk
-from core.application.use_cases import descargarArchivo
-from core.infrastructure.directory_manager import abrirDir
-import tkinter.messagebox as messagebox
-import os
+from .download_service import download_for_desktop
+from .system_utils import abrir_dir
+import logging
+import re
+from queue import Empty, Queue
 from version import VERSION
+import threading
+
+
+logger = logging.getLogger(__name__)
+
+
+def format_download_error(error: Exception) -> str:
+    """Elimina los códigos ANSI de consola antes de mostrar un error en Tk."""
+    message = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(error)).strip()
+    if "unsupported url:" in message.casefold():
+        return "Error: El enlace no corresponde a un medio compatible."
+    if not message:
+        return "Error: No se pudo completar la descarga."
+    return f"Error: {message}"
 
 TIPO_VIDEO = "video"
 TIPO_AUDIO = "audio"
@@ -20,7 +37,10 @@ class VentanaDownloader:
         self.root.maxsize(480,480)
         
         self.media_var = tk.StringVar(value=TIPO_VIDEO)
+        self._download_active = False
+        self._download_events = Queue()
         self._crear_widgets()
+        self.root.protocol("WM_DELETE_WINDOW", self._cerrar)
         
     
     def _crear_widgets(self):
@@ -83,7 +103,7 @@ class VentanaDownloader:
         self.btn_descarga.grid(row=0, column=0, padx=10)
         
         btn_carpeta = ctk.CTkButton(master=frame_btn, text="Carpeta de descarga",
-                                    command=lambda: abrirDir(self.obtener_seleccion()))
+                                    command=lambda: abrir_dir(self.obtener_seleccion()))
         btn_carpeta.grid(row=0, column=1, padx=10)
     
     # --- Barra de progreso ---
@@ -107,28 +127,94 @@ class VentanaDownloader:
         elif "ya existe" in text:
             color = "#FFA500"
         else:
-            color = "#ffffff"
+            color = ("#202020", "#ffffff")
 
         fuente = ("Arial",14, "bold")
         self.label_msg.configure(text=text, text_color=color, font=fuente)
     
-    # --- Función de descarga ---
     def _iniciar_descarga(self):
-        url = self._url_entry.get().strip()
-        if not url:
-            self.update_message("Error: La URL ingresada está vacía")
+        if self._download_active:
             return
+
+        # Leer los widgets únicamente desde el hilo principal de Tk.
+        url = self._url_entry.get().strip()
+        tipo = self.obtener_seleccion()
+        if not url:
+            self.update_message("Error: La URL está vacía")
+            return
+
+        self._download_active = True
         self.btn_descarga.configure(state="disabled")
-        def actualizar_mensaje_y_reactivar(texto):
-            self.update_message(texto)
-            if "Descarga completa" in texto or "Error" in texto or "ya existe" in texto:
-                self.btn_descarga.configure(state="normal")
-        descargarArchivo(self.obtener_seleccion(),
-                         url,
-                         progress_bar=self.progress_bar,
-                         update_message=actualizar_mensaje_y_reactivar)
-        self._url_entry.delete(0, tk.END)
-    
+        self.progress_bar.set(0)
+        self.update_message("Preparando descarga...")
+
+        try:
+            threading.Thread(
+                target=self._ejecutar_descarga,
+                args=(url, tipo),
+                name="downloader-fms",
+                daemon=False,
+            ).start()
+        except Exception as error:
+            self._finalizar_descarga(False, format_download_error(error))
+            return
+
+        self.root.after(80, self._procesar_eventos)
+
+    def _ejecutar_descarga(self, url, tipo):
+        # Este método no accede a widgets ni llama a root.after.
+        try:
+            download_for_desktop(
+                url, tipo,
+                on_progress=lambda value: self._download_events.put(
+                    ("progress", value)
+                ),
+            )
+        except FileExistsError:
+            logger.warning("El archivo de destino ya existe", exc_info=True)
+            self._download_events.put(
+                ("error", "El archivo ya existe. No se ha sobrescrito.")
+            )
+        except Exception as error:
+            logger.exception("Error en la descarga")
+            self._download_events.put(("error", format_download_error(error)))
+        else:
+            logger.info("Descarga de %s completada", tipo)
+            self._download_events.put(("success", "Descarga completa"))
+
+    def _procesar_eventos(self):
+        # Limitar la cantidad de eventos procesados por ciclo de Tk.
+        for _ in range(200):
+            try:
+                event, value = self._download_events.get_nowait()
+            except Empty:
+                break
+
+            if event == "progress":
+                # El 100% solo se muestra al confirmar la publicación.
+                value = max(0, min(99, value))
+                self.progress_bar.set(value / 100)
+                text = "Procesando archivo..." if value == 99 else f"Descargando... {value}%"
+                self.update_message(text)
+            elif event in ("success", "error"):
+                self._finalizar_descarga(event == "success", value)
+                return
+
+        if self._download_active:
+            self.root.after(80, self._procesar_eventos)
+
+    def _finalizar_descarga(self, success, message):
+        self._download_active = False
+        self.progress_bar.set(1 if success else 0)
+        self.update_message(message)
+        self.btn_descarga.configure(state="normal")
+
+    def _cerrar(self):
+        if self._download_active:
+            self.update_message("Espera a que termine la descarga antes de cerrar.")
+            return
+        self.root.destroy()
+
     # --- Iniciar GUI ---
     def run(self):
         self.root.mainloop()

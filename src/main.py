@@ -1,8 +1,9 @@
 from ui_desktop.ventanaMain import VentanaDownloader
 import logging
 import os
+import sys
 from datetime import datetime
-from updater import check_for_updates
+from updater import offer_update
 from appdirs import user_data_dir
 
 APP_NAME = "Downloader_FMS"
@@ -26,18 +27,23 @@ formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
 file_handler.setFormatter(formatter)
 logger.addHandler(file_handler)
 
-console_handler = logging.StreamHandler()
-console_handler.setFormatter(formatter)
-logger.addHandler(console_handler)
+if sys.stderr is not None:
+    console_handler = logging.StreamHandler()
+    console_handler.setFormatter(formatter)
+    logger.addHandler(console_handler)
 
 logger.info("Aplicación iniciada correctamente.")
 logger.info(f"Archivo de log: {log_path}")
 
 if __name__ == "__main__":
     try:
-        check_for_updates()
         app = VentanaDownloader()
+
+        if getattr(sys, "frozen", False):
+            offer_update(app.root)
+
         app.run()
+
     finally:
         for handler in logger.handlers:
             handler.flush()

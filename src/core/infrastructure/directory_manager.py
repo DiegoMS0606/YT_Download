@@ -1,3 +1,5 @@
+# core/infrastructure/directory_manager.py
+
 import os, platform
 import subprocess, logging
 
