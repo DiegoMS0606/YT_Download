@@ -1,5 +1,6 @@
 """Adaptación del caso de uso de descargas a la interfaz de escritorio."""
 
+from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
@@ -12,7 +13,8 @@ from core.infrastructure.youtube.ytdlp_downloader import YtDlMediaDownloader
 
 
 def download_for_desktop(
-    url: str, selected_media: str, on_progress: Callable[[int], None]
+    url: str, selected_media: str, on_progress: Callable[[int], None],
+    on_published: Callable[[Path], None] | None = None,
 ) -> DownloadTask:
     url = url.strip()
     if not url:
@@ -32,4 +34,6 @@ def download_for_desktop(
     )
     task = DownloadTask(task_id=uuid4().hex, source_url=url)
     use_case.execute(task, on_progress=on_progress)
+    if on_published is not None and downloader.published_path is not None:
+        on_published(downloader.published_path)
     return task

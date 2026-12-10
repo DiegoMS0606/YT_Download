@@ -74,8 +74,10 @@ class YtDlMediaDownloader(MediaDownloaderPort):
 
     def __init__(self, output_path: str):
         self._output_path = Path(output_path).resolve()
+        self.published_path = None
 
     def download(self, task, media_type, on_progress):
+        self.published_path = None
         if media_type not in (MediaType.AUDIO, MediaType.VIDEO):
             raise ValueError(f"Tipo de medio no soportado: {media_type}")
 
@@ -158,6 +160,7 @@ class YtDlMediaDownloader(MediaDownloaderPort):
             source = _final_file(final_path.paths, workspace_path, extension)
             destination = self._output_path / source.name
             file_operations.publish(source, destination)
+            self.published_path = destination
             logger.info("Archivo publicado: %s", destination)
 
         except DownloadError as error:

@@ -2,6 +2,11 @@
 
 import customtkinter as ctk
 import tkinter as tk
+from tkinter import filedialog, messagebox
+from pathlib import Path
+import sys
+from updater import UpdateController
+from .metadata_editor import MetadataEditor
 from .download_service import download_for_desktop
 from .system_utils import abrir_dir
 import logging
@@ -34,10 +39,16 @@ class VentanaDownloader:
         self.root.title("Downloader")
         self.root.geometry("480x480")
         self.root.minsize(480,480)
-        self.root.maxsize(480,480)
+        self.root.maxsize(480,760)
         
         self.media_var = tk.StringVar(value=TIPO_VIDEO)
         self._download_active = False
+        self._update_active = False
+        self._metadata_active = False
+        self._last_audio = None
+        self._pending_audio = None
+        self._metadata_editor = None
+        self._update_controller = UpdateController(self)
         self._download_events = Queue()
         self._crear_widgets()
         self.root.protocol("WM_DELETE_WINDOW", self._cerrar)
@@ -45,16 +56,26 @@ class VentanaDownloader:
     
     def _crear_widgets(self):
         main_frame = self._crear_frame(self.root, 450, 450)
-        main_frame.pack(pady=15)
+        main_frame.pack(fill="both", expand=True, padx=15, pady=15)
+        self._main_frame = main_frame
+        version_label = ctk.CTkLabel(master=main_frame, text=f"Versión: {VERSION}", fg_color="transparent")
+        version_label.pack(side="bottom", pady=5)
         
         self._solicitar_link(main_frame)
         self._opcion_box(main_frame)
         self._box_descarga(main_frame)
         self._add_progress_bar(main_frame)
         self._add_message_label(main_frame)
-        
-        version_label = ctk.CTkLabel(master=main_frame, text=f"Versión: {VERSION}", fg_color="transparent")
-        version_label.pack(side="bottom", pady=5)
+        tools_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
+        tools_frame.pack(pady=5)
+        self.btn_metadata = ctk.CTkButton(
+            tools_frame, text="Editar archivo MP3", command=self._editar_metadata)
+        self.btn_metadata.pack(side="left", padx=5)
+        self.btn_update = ctk.CTkButton(
+            tools_frame, text="Buscar actualización",
+            command=lambda: self._buscar_actualizacion(manual=True))
+        self.btn_update.pack(side="left", padx=5)
+
 
     def _crear_frame(self, root, width, height):
         frame = ctk.CTkFrame(master=root, width=width, height=height,fg_color="transparent")
@@ -120,7 +141,7 @@ class VentanaDownloader:
         self.label_msg.pack(pady=5)
     
     def update_message(self, text):
-        if "Descarga completa" in text:
+        if text in ("Descarga de audio completa (MP3)", "Descarga de video completa (MP4)"):
             color = "#1F6AA5"
         elif "Error" in text:
             color = "#FF0000"
@@ -133,7 +154,7 @@ class VentanaDownloader:
         self.label_msg.configure(text=text, text_color=color, font=fuente)
     
     def _iniciar_descarga(self):
-        if self._download_active:
+        if self.is_busy():
             return
 
         # Leer los widgets únicamente desde el hilo principal de Tk.
@@ -143,10 +164,15 @@ class VentanaDownloader:
             self.update_message("Error: La URL está vacía")
             return
 
+        if not self._confirm_discard_metadata():
+            return
+
+        self._hide_metadata()
+        self._pending_audio = None
         self._download_active = True
-        self.btn_descarga.configure(state="disabled")
+        self._sync_controls()
         self.progress_bar.set(0)
-        self.update_message("Preparando descarga...")
+        self.update_message(f"Preparando descarga de {tipo}...")
 
         try:
             threading.Thread(
@@ -169,6 +195,7 @@ class VentanaDownloader:
                 on_progress=lambda value: self._download_events.put(
                     ("progress", value)
                 ),
+                on_published=lambda path: self._download_events.put(("published", (tipo, path))),
             )
         except FileExistsError:
             logger.warning("El archivo de destino ya existe", exc_info=True)
@@ -180,7 +207,9 @@ class VentanaDownloader:
             self._download_events.put(("error", format_download_error(error)))
         else:
             logger.info("Descarga de %s completada", tipo)
-            self._download_events.put(("success", "Descarga completa"))
+            message = ("Descarga de audio completa (MP3)" if tipo == TIPO_AUDIO
+                       else "Descarga de video completa (MP4)")
+            self._download_events.put(("success", message))
 
     def _procesar_eventos(self):
         # Limitar la cantidad de eventos procesados por ciclo de Tk.
@@ -196,6 +225,10 @@ class VentanaDownloader:
                 self.progress_bar.set(value / 100)
                 text = "Procesando archivo..." if value == 99 else f"Descargando... {value}%"
                 self.update_message(text)
+            elif event == "published":
+                tipo, path = value
+                if tipo == TIPO_AUDIO:
+                    self._pending_audio = Path(path)
             elif event in ("success", "error"):
                 self._finalizar_descarga(event == "success", value)
                 return
@@ -207,13 +240,105 @@ class VentanaDownloader:
         self._download_active = False
         self.progress_bar.set(1 if success else 0)
         self.update_message(message)
-        self.btn_descarga.configure(state="normal")
+        self._sync_controls()
+        audio = self._pending_audio
+        self._pending_audio = None
+        if success:
+            self._url_entry.delete(0, "end")
+            self._url_entry.focus_set()
+            if audio is not None:
+                self._last_audio = audio
+                self._show_metadata(audio)
+
+    def is_busy(self):
+        return self._download_active or self._update_active or self._metadata_active
+
+    def _sync_controls(self):
+        state = "disabled" if self.is_busy() else "normal"
+        self.btn_descarga.configure(state=state)
+        self.btn_metadata.configure(state=state)
+        self.btn_update.configure(state=state)
+        self._url_entry.configure(state=state)
+        if self._metadata_editor is not None:
+            self._metadata_editor.set_enabled(not self.is_busy())
+
+    def set_update_busy(self, busy):
+        self._update_active = busy
+        self._sync_controls()
+        self.update_message("Descargando actualización..." if busy else "Listo.")
+
+    def _buscar_actualizacion(self, manual=False):
+        if not getattr(sys, "frozen", False):
+            if manual:
+                messagebox.showinfo("Actualizaciones",
+                    "La instalación de versiones está disponible en la aplicación instalada.",
+                    parent=self.root)
+            return
+        self._update_controller.start(manual=manual)
+
+    def _confirm_discard_metadata(self):
+        editor = self._metadata_editor
+        return editor is None or not editor.is_dirty() or messagebox.askyesno(
+            "Metadatos sin guardar", "¿Descartar los cambios sin guardar?",
+            parent=self.root)
+
+    def _editar_metadata(self):
+        if self.is_busy():
+            return
+        options = {"parent": self.root, "title": "Seleccionar MP3",
+                   "filetypes": [("Audio MP3", "*.mp3")]}
+        if self._last_audio and self._last_audio.is_file():
+            options.update(initialdir=str(self._last_audio.parent),
+                           initialfile=self._last_audio.name)
+        # Bloquear descargas/actualizaciones mientras el selector está abierto.
+        self._metadata_active = True
+        self._sync_controls()
+        try:
+            path = filedialog.askopenfilename(**options)
+        except Exception as error:
+            logger.exception("No se pudo seleccionar el MP3")
+            messagebox.showerror("Editor MP3", str(error), parent=self.root)
+            return
+        finally:
+            self._metadata_active = False
+            self._sync_controls()
+        if path and self._confirm_discard_metadata():
+            self._show_metadata(Path(path))
+
+    def _show_metadata(self, path):
+        self._hide_metadata()
+        self.root.geometry("480x720")
+        try:
+            self._metadata_editor = MetadataEditor(
+                self._main_frame, path, self._metadata_busy, self._close_metadata)
+            self._sync_controls()
+        except Exception as error:
+            self._metadata_active = False
+            self.root.geometry("480x480")
+            self._sync_controls()
+            logger.exception("No se pudo abrir el editor")
+            messagebox.showerror("Editor MP3", str(error), parent=self.root)
+
+    def _metadata_busy(self, busy):
+        self._metadata_active = busy
+        self._sync_controls()
+
+    def _hide_metadata(self):
+        if self._metadata_editor is not None:
+            self._metadata_editor.destroy()
+            self._metadata_editor = None
+            self.root.geometry("480x480")
+
+    def _close_metadata(self):
+        if not self.is_busy() and self._confirm_discard_metadata():
+            self._hide_metadata()
 
     def _cerrar(self):
-        if self._download_active:
-            self.update_message("Espera a que termine la descarga antes de cerrar.")
+        if self.is_busy():
+            self.update_message("Espera a que termine la operación antes de cerrar.")
             return
-        self.root.destroy()
+        if self._confirm_discard_metadata():
+            self.root.destroy()
 
     # --- Iniciar GUI ---
     def run(self):

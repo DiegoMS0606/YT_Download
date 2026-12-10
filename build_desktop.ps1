@@ -159,9 +159,9 @@ try {
     if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
         throw 'No se genero el instalador.'
     }
-    Get-FileHash -Algorithm SHA256 -LiteralPath $installer |
-        Format-List | Out-String |
-        Set-Content -LiteralPath (Join-Path $distPath 'SHA256.txt') -Encoding UTF8
+    $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $installer
+    "$($hash.Hash)  Downloader_FMS_Installer.exe" |
+        Set-Content -LiteralPath (Join-Path $distPath 'SHA256.txt') -Encoding ASCII
     Write-Host "Instalador: $installer" -ForegroundColor Green
     if ($Public) {
         Write-Host 'Para probar la edicion publica, ejecutar el instalador: requiere Internet.'

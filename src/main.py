@@ -3,7 +3,6 @@ import logging
 import os
 import sys
 from datetime import datetime
-from updater import offer_update
 from appdirs import user_data_dir
 
 APP_NAME = "Downloader_FMS"
@@ -40,7 +39,7 @@ if __name__ == "__main__":
         app = VentanaDownloader()
 
         if getattr(sys, "frozen", False):
-            offer_update(app.root)
+            app.root.after(300, app._buscar_actualizacion)
 
         app.run()
 
